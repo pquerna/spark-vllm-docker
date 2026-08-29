@@ -33,6 +33,26 @@ if [ "$(grep -Fc 'multi_processor_count >= 78' "$patched")" -ne 1 ]; then
     exit 1
 fi
 VLLM_PACKAGE_ROOT="$fixture" python3 "$TOPK_PATCH" | grep -Fq 'already applied'
+python3 -m py_compile "$patched"
+
+singleline_fixture="$TMP_DIR/singleline-vllm"
+mkdir -p "$singleline_fixture/model_executor/layers"
+cat > "$singleline_fixture/model_executor/layers/sparse_attn_indexer_kpool.py" << 'PY'
+class Indexer:
+    def choose_topk(self, current_platform, select_k, torch):
+        if current_platform.is_cuda() and select_k in (512, 1024, 2048):
+            return "persistent"
+        return "fallback"
+PY
+VLLM_PACKAGE_ROOT="$singleline_fixture" python3 "$TOPK_PATCH"
+singleline_patched="$singleline_fixture/model_executor/layers/sparse_attn_indexer_kpool.py"
+if [ "$(grep -Fc 'multi_processor_count >= 78' "$singleline_patched")" -ne 1 ]; then
+    echo "[FAIL] top-k patch did not guard the pinned image's one-line source" >&2
+    exit 1
+fi
+python3 -m py_compile "$singleline_patched"
+VLLM_PACKAGE_ROOT="$singleline_fixture" python3 "$TOPK_PATCH" |
+    grep -Fq 'already applied'
 
 echo '[PASS] top-k patch is guarded and idempotent'
 

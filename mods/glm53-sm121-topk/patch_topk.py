@@ -37,19 +37,34 @@ if device_guard in source:
     print("[glm53-sm121-topk] SM-count guard already applied")
     raise SystemExit(0)
 
-needle = (
+multiline_needle = (
     "            and select_k in (512, 1024, 2048)\n"
     "        ):"
 )
-if source.count(needle) != 1:
+singleline_needle = (
+    "        if current_platform.is_cuda() and select_k in (512, 1024, 2048):"
+)
+match_count = source.count(multiline_needle) + source.count(singleline_needle)
+if match_count != 1:
     raise SystemExit(
         "[glm53-sm121-topk] unexpected persistent_topk source; refusing to patch"
     )
 
-replacement = (
-    "            and select_k in (512, 1024, 2048)\n"
-    + device_guard
-    + "        ):"
-)
-target.write_text(source.replace(needle, replacement))
+if multiline_needle in source:
+    replacement = (
+        "            and select_k in (512, 1024, 2048)\n"
+        + device_guard
+        + "        ):"
+    )
+    source = source.replace(multiline_needle, replacement)
+else:
+    replacement = (
+        "        if (\n"
+        "            current_platform.is_cuda()\n"
+        "            and select_k in (512, 1024, 2048)\n"
+        + device_guard
+        + "        ):"
+    )
+    source = source.replace(singleline_needle, replacement)
+target.write_text(source)
 print(f"[glm53-sm121-topk] applied SM-count guard to {target}")
