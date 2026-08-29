@@ -131,6 +131,12 @@ default privileged containers and is repeated on every launch because the
 kernel setting does not survive a reboot. The existing cache-drop mod remains
 active during model loading.
 
+The pinned runtime's multimodal processor opens `processor_config.json` from a
+filesystem path rather than resolving a HuggingFace repository ID. The serve
+command therefore uses the exact commit snapshot paths inside the launcher's
+standard HuggingFace cache mount for both target and draft. No custom model
+bind mount is required.
+
 ### Prepare and launch
 
 Discover and save the two-node topology once:

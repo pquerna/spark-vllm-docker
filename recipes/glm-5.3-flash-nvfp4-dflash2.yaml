@@ -43,8 +43,7 @@ env:
   TORCH_NCCL_ASYNC_ERROR_HANDLING: "1"
 
 command: |
-  vllm serve {model} \
-    --revision {model_revision} \
+  vllm serve /root/.cache/huggingface/hub/models--LibertAIDAI--GLM-5.3-Flash-NVFP4/snapshots/357b45cc73a07a541cede88861f7736c9487ebf7 \
     --served-model-name glm-5.3-flash \
     --host {host} \
     --port {port} \
@@ -57,7 +56,7 @@ command: |
     --moe-backend marlin \
     --kv-cache-dtype fp8_e4m3 \
     --enforce-eager \
-    --speculative-config '{{"method":"dflash","model":"incoai/GLM-5.3-Flash-DFlash2","revision":"dc77ff1c99eeb2df044ee3d4f0094eb033fee410","num_speculative_tokens":7}}' \
+    --speculative-config '{{"method":"dflash","model":"/root/.cache/huggingface/hub/models--incoai--GLM-5.3-Flash-DFlash2/snapshots/dc77ff1c99eeb2df044ee3d4f0094eb033fee410","num_speculative_tokens":7}}' \
     --tool-call-parser glm47 \
     --enable-auto-tool-choice \
     --reasoning-parser deepseek_r1
