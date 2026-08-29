@@ -1,0 +1,63 @@
+# GLM-5.3-Flash NVFP4 with DFlash2 on two DGX Sparks
+recipe_version: "2"
+name: GLM-5.3-Flash-NVFP4-DFlash2
+description: GLM-5.3-Flash NVFP4 with FP8 KV and DFlash2 speculative decoding on two GB10 nodes
+
+model: LibertAIDAI/GLM-5.3-Flash-NVFP4
+additional_models:
+  - incoai/GLM-5.3-Flash-DFlash2
+model_revisions:
+  LibertAIDAI/GLM-5.3-Flash-NVFP4: 357b45cc73a07a541cede88861f7736c9487ebf7
+  incoai/GLM-5.3-Flash-DFlash2: dc77ff1c99eeb2df044ee3d4f0094eb033fee410
+
+container: vllm-node-glm53-dflash2
+cluster_only: true
+
+build_args:
+  - --prebuilt-runner-image
+  - ghcr.io/tonyd2wild/vllm-glm53-flash:sm121-v11-dflash2@sha256:4def0ef644cb2e9814136dcffd5e385e21bc594f48f3b292234051904abe85a6
+
+mods:
+  - mods/glm53-host-memory
+  - mods/glm53-sm121-topk
+  - mods/drop-caches
+
+defaults:
+  port: 8000
+  host: 0.0.0.0
+  tensor_parallel: 2
+  gpu_memory_utilization: 0.85
+  max_model_len: 262144
+  max_num_seqs: 6
+
+env:
+  VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+  TORCH_CUDA_ARCH_LIST: "12.1a"
+  FLASHINFER_CUDA_ARCH_LIST: "12.1a"
+  FLASHINFER_DISABLE_VERSION_CHECK: "1"
+  NCCL_NET: IB
+  NCCL_NVLS_ENABLE: "0"
+  NCCL_CROSS_NIC: "0"
+  NCCL_CUMEM_ENABLE: "0"
+  NCCL_IB_MERGE_NICS: "0"
+  TORCH_NCCL_ASYNC_ERROR_HANDLING: "1"
+
+command: |
+  vllm serve {model} \
+    --revision {model_revision} \
+    --served-model-name glm-5.3-flash \
+    --host {host} \
+    --port {port} \
+    --trust-remote-code \
+    --tensor-parallel-size {tensor_parallel} \
+    --gpu-memory-utilization {gpu_memory_utilization} \
+    --max-model-len {max_model_len} \
+    --max-num-seqs {max_num_seqs} \
+    --block-size 2304 \
+    --moe-backend marlin \
+    --kv-cache-dtype fp8_e4m3 \
+    --enforce-eager \
+    --speculative-config '{{"method":"dflash","model":"incoai/GLM-5.3-Flash-DFlash2","revision":"dc77ff1c99eeb2df044ee3d4f0094eb033fee410","num_speculative_tokens":7}}' \
+    --tool-call-parser glm47 \
+    --enable-auto-tool-choice \
+    --reasoning-parser deepseek_r1

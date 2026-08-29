@@ -330,6 +330,14 @@ delete_models() {
 COPY_TO_FLAG=false
 while [[ "$#" -gt 0 ]]; do
     case $1 in
+        --revision)
+            if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+                echo "Error: --revision requires a revision."
+                exit 1
+            fi
+            REVISION="$2"
+            shift
+            ;;
         -c|--copy-to|--copy-to-host|--copy-to-hosts)
             COPY_TO_FLAG=true
             shift
@@ -489,8 +497,12 @@ if [[ "$ACTION" == restore ]]; then
     python3 "$CACHE_HELPER" restore --cache-dir "$HUB_PATH" --backup-dir "$BACKUP_DIR" --model "$MODEL_NAME"
     DOWNLOAD_TIME=$(($(date +%s) - DOWNLOAD_START))
 else
-    echo "Downloading model '$MODEL_NAME' using uvx..."
-    if uvx hf download "$MODEL_NAME"; then
+    DOWNLOAD_CMD=(uvx hf download "$MODEL_NAME")
+    if [[ -n "$REVISION" ]]; then
+        DOWNLOAD_CMD+=(--revision "$REVISION")
+    fi
+    echo "Downloading model '$MODEL_NAME'${REVISION:+ at revision '$REVISION'} using uvx..."
+    if "${DOWNLOAD_CMD[@]}"; then
         DOWNLOAD_END=$(date +%s)
         DOWNLOAD_TIME=$((DOWNLOAD_END - DOWNLOAD_START))
         printf "Download completed in %02d:%02d:%02d\n" $((DOWNLOAD_TIME/3600)) $((DOWNLOAD_TIME%3600/60)) $((DOWNLOAD_TIME%60))

@@ -525,11 +525,10 @@ test_launch_cluster_examples_path() {
     fi
 }
 
-# Test: Unsupported recipe version shows warning
+# Test: Unsupported recipe version fails closed
 test_unsupported_recipe_version() {
-    log_test "Unsupported recipe_version shows warning"
-    
-    # Create a temporary recipe with unsupported version
+    log_test "Unsupported recipe_version fails closed"
+
     temp_recipe=$(mktemp)
     cat > "$temp_recipe" << 'EOF'
 recipe_version: "999"
@@ -537,15 +536,185 @@ name: Test Recipe
 container: test-container
 command: echo "test"
 EOF
-    
-    output=$("$PROJECT_DIR/run-recipe.py" "$temp_recipe" --dry-run --solo 2>&1)
+
+    output=$("$PROJECT_DIR/run-recipe.py" "$temp_recipe" --dry-run --solo 2>&1 || true)
     rm -f "$temp_recipe"
-    
-    if echo "$output" | grep -q "Warning.*schema version"; then
-        log_pass "Unsupported recipe_version shows warning"
+
+    if echo "$output" | grep -q "Error: Unsupported recipe schema version"; then
+        log_pass "Unsupported recipe_version fails closed"
     else
-        log_fail "No warning for unsupported recipe_version"
+        log_fail "Unsupported recipe_version did not fail closed"
         log_verbose "$output"
+    fi
+}
+
+# Test: Schema v2 provisions pinned primary and additional models
+test_schema_v2_pinned_models() {
+    log_test "Schema v2 resolves pinned primary and additional models"
+
+    temp_recipe=$(mktemp)
+    cat > "$temp_recipe" << 'EOF'
+recipe_version: "2"
+name: Multi-model Test
+container: test-container
+model: test.invalid/primary
+additional_models:
+  - test.invalid/draft
+model_revisions:
+  test.invalid/primary: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  test.invalid/draft: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+defaults:
+  port: 8000
+command: vllm serve {model} --revision {model_revision} --port {port}
+EOF
+
+    output=$("$PROJECT_DIR/run-recipe.py" "$temp_recipe" --dry-run --solo 2>&1)
+    download_output=$("$PROJECT_DIR/run-recipe.py" "$temp_recipe" --dry-run --download-only --solo 2>&1)
+    rm -f "$temp_recipe"
+
+    if echo "$output" | grep -Fq "Model: test.invalid/primary@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && \
+       echo "$output" | grep -Fq "Additional models: test.invalid/draft@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" && \
+       echo "$output" | grep -Fq "vllm serve test.invalid/primary --revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && \
+       echo "$download_output" | grep -Fq "Would download model: test.invalid/primary@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && \
+       echo "$download_output" | grep -Fq "Would download model: test.invalid/draft@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; then
+        log_pass "Schema v2 resolves pinned primary and additional models"
+    else
+        log_fail "Schema v2 pinned model behavior is incomplete"
+        log_verbose "$output"
+        log_verbose "$download_output"
+    fi
+}
+
+# Test: Schema v2 model declarations fail closed
+test_schema_v2_validation_fails_closed() {
+    log_test "Schema v2 model validation fails closed"
+
+    invalid_list=$(mktemp)
+    cat > "$invalid_list" << 'EOF'
+recipe_version: "2"
+name: Invalid Models
+container: test-container
+additional_models: not-a-list
+model_revisions: {}
+command: echo test
+EOF
+    invalid_list_output=$("$PROJECT_DIR/run-recipe.py" "$invalid_list" --dry-run --solo 2>&1 || true)
+
+    missing_revision=$(mktemp)
+    cat > "$missing_revision" << 'EOF'
+recipe_version: "2"
+name: Missing Revision
+container: test-container
+model: test.invalid/primary
+additional_models:
+  - test.invalid/draft
+model_revisions:
+  test.invalid/primary: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+command: echo test
+EOF
+    missing_revision_output=$("$PROJECT_DIR/run-recipe.py" "$missing_revision" --dry-run --solo 2>&1 || true)
+
+    v1_models=$(mktemp)
+    cat > "$v1_models" << 'EOF'
+recipe_version: "1"
+name: V1 Additional Model
+container: test-container
+additional_models:
+  - test.invalid/draft
+command: echo test
+EOF
+    v1_models_output=$("$PROJECT_DIR/run-recipe.py" "$v1_models" --dry-run --solo 2>&1 || true)
+    rm -f "$invalid_list" "$missing_revision" "$v1_models"
+
+    if echo "$invalid_list_output" | grep -Fq "additional_models' must be a list" && \
+       echo "$missing_revision_output" | grep -Fq "model_revisions must contain exactly every declared model" && \
+       echo "$v1_models_output" | grep -Fq "require recipe schema version '2'"; then
+        log_pass "Schema v2 model validation fails closed"
+    else
+        log_fail "Schema v2 accepted an invalid model declaration"
+        log_verbose "$invalid_list_output"
+        log_verbose "$missing_revision_output"
+        log_verbose "$v1_models_output"
+    fi
+}
+
+# Test: hf-download forwards an immutable revision
+test_hf_download_revision_passthrough() {
+    log_test "hf-download forwards an immutable revision"
+
+    case_dir=$(mktemp -d)
+    mkdir -p "$case_dir/bin" "$case_dir/home"
+    config_file="$case_dir/config.env"
+    : > "$config_file"
+    cat > "$case_dir/bin/uvx" << 'EOF'
+#!/bin/bash
+set -e
+echo "$*" > "$UVX_LOG"
+model="$3"
+revision="$5"
+cache_name="models--${model//\//--}"
+mkdir -p "$HOME/.cache/huggingface/hub/$cache_name/snapshots/$revision"
+EOF
+    chmod +x "$case_dir/bin/uvx"
+
+    revision=cccccccccccccccccccccccccccccccccccccccc
+    output=$(HOME="$case_dir/home" UVX_LOG="$case_dir/uvx.log" \
+        PATH="$case_dir/bin:$PATH" "$PROJECT_DIR/hf-download.sh" \
+        test.invalid/pinned --revision "$revision" --config "$config_file" 2>&1)
+    uvx_call=$(cat "$case_dir/uvx.log")
+    rm -rf "$case_dir"
+
+    if [[ "$uvx_call" == "hf download test.invalid/pinned --revision $revision" ]] && \
+       echo "$output" | grep -Fq "at revision '$revision'"; then
+        log_pass "hf-download forwards an immutable revision"
+    else
+        log_fail "hf-download did not forward the requested revision"
+        log_verbose "$output"
+        log_verbose "$uvx_call"
+    fi
+}
+
+# Test: GLM-5.3 recipe exposes the complete pinned native-MP contract
+test_glm53_dflash2_recipe_contract() {
+    log_test "GLM-5.3 DFlash2 recipe exposes the pinned native-MP contract"
+
+    config_file=$(mktemp)
+    output=$("$PROJECT_DIR/run-recipe.py" \
+        glm-5.3-flash-nvfp4-dflash2 \
+        --config "$config_file" \
+        --dry-run \
+        -n "192.0.2.1,192.0.2.2" 2>&1)
+
+    fake_bin=$(mktemp -d)
+    cat > "$fake_bin/docker" << 'EOF'
+#!/bin/bash
+exit 0
+EOF
+    chmod +x "$fake_bin/docker"
+    refresh_output=$(PATH="$fake_bin:$PATH" "$PROJECT_DIR/run-recipe.py" \
+        glm-5.3-flash-nvfp4-dflash2 \
+        --config "$config_file" \
+        --dry-run \
+        --build-only \
+        -n "192.0.2.1,192.0.2.2" 2>&1)
+    rm -rf "$fake_bin"
+    rm -f "$config_file"
+
+    if echo "$output" | grep -Fq "ghcr.io/tonyd2wild/vllm-glm53-flash:sm121-v11-dflash2@sha256:4def0ef644cb2e9814136dcffd5e385e21bc594f48f3b292234051904abe85a6" && \
+       echo "$output" | grep -Fq "incoai/GLM-5.3-Flash-DFlash2@dc77ff1c99eeb2df044ee3d4f0094eb033fee410" && \
+       echo "$output" | grep -Fq "mods/glm53-host-memory" && \
+       echo "$output" | grep -Fq -- "--revision 357b45cc73a07a541cede88861f7736c9487ebf7" && \
+       echo "$output" | grep -Fq -- "--reasoning-parser deepseek_r1" && \
+       echo "$output" | grep -Fq -- "--tool-call-parser glm47" && \
+       ! echo "$output" | grep -Fq -- "--kv-cache-memory" && \
+       ! echo "$output" | grep -Fq -- "--distributed-executor-backend" && \
+       ! echo "$output" | grep -Fq -- "--draft-tensor-parallel-size" && \
+       echo "$refresh_output" | grep -Fq "Would build container: vllm-node-glm53-dflash2"; then
+        log_pass "GLM-5.3 DFlash2 recipe exposes the pinned native-MP contract"
+    else
+        log_fail "GLM-5.3 DFlash2 recipe contract is incomplete"
+        log_verbose "$output"
+        log_verbose "$refresh_output"
     fi
 }
 
@@ -1678,6 +1847,10 @@ main() {
     
     # Validation tests
     test_unsupported_recipe_version
+    test_schema_v2_pinned_models
+    test_schema_v2_validation_fails_closed
+    test_hf_download_revision_passthrough
+    test_glm53_dflash2_recipe_contract
     test_missing_recipe_version_fails
     test_cluster_only_fails_solo
     test_solo_only_fails_cluster

@@ -167,6 +167,28 @@ def ensure_ray_backend(command: str) -> str:
 
 
 
+def get_recipe_models(recipe: dict[str, Any]) -> list[str]:
+    """Return declared Hugging Face artifacts in stable, deduplicated order."""
+    models: list[str] = []
+    seen: set[str] = set()
+    for model in [recipe.get("model"), *recipe.get("additional_models", [])]:
+        if model is not None and model not in seen:
+            models.append(model)
+            seen.add(model)
+    return models
+
+
+def get_model_revision(recipe: dict[str, Any], model: str) -> str | None:
+    """Return the immutable revision declared for a model artifact."""
+    return recipe.get("model_revisions", {}).get(model)
+
+
+def format_model_ref(recipe: dict[str, Any], model: str) -> str:
+    """Format an artifact with its pinned revision for operator output."""
+    revision = get_model_revision(recipe, model)
+    return f"{model}@{revision}" if revision else model
+
+
 def load_recipe(recipe_path: Path) -> dict[str, Any]:
     """
     Load and validate a recipe YAML file.
@@ -188,6 +210,10 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
         command (str, required): vLLM serve command template with {placeholders}
         description (str, optional): Brief description shown in --list
         model (str, optional): HuggingFace model ID for --setup downloads
+        additional_models (list[str], optional, v2): Extra HuggingFace artifacts
+            required by the command, downloaded and synced after the primary model
+        model_revisions (dict[str, str], required, v2): Immutable 40-character
+            HuggingFace commit for every declared primary and additional model
         mods (list[str], optional): List of mod directories to apply (e.g., 'mods/fix-glm')
         defaults (dict, optional): Default values for command placeholders
         env (dict, optional): Environment variables to export before running
@@ -227,6 +253,10 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
     with open(recipe_path) as f:
         recipe = yaml.safe_load(f)
 
+    if not isinstance(recipe, dict):
+        print(f"Error: Recipe must contain a YAML mapping: {recipe_path}")
+        sys.exit(1)
+
     # Validate required fields
     required = ["name", "recipe_version", "container", "command"]
     for field in required:
@@ -234,26 +264,82 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
             print(f"Error: Recipe missing required field: {field}")
             sys.exit(1)
 
-    # Set defaults for optional fields
-    recipe.setdefault("description", "")
-    recipe.setdefault("model", None)
-    recipe.setdefault("mods", [])
-    recipe.setdefault("defaults", {})
-    recipe.setdefault("env", {})
-    recipe.setdefault("cluster_only", False)
-    recipe.setdefault("solo_only", False)
-
-    # Validate recipe version compatibility
-    # EXTENSIBILITY: When adding new schema versions, update SUPPORTED_VERSIONS
-    # and add migration/compatibility logic below
-    SUPPORTED_VERSIONS = ["1"]
+    # Validate recipe version compatibility before interpreting optional fields.
+    SUPPORTED_VERSIONS = ["1", "2"]
     recipe_ver = str(recipe["recipe_version"])
     if recipe_ver not in SUPPORTED_VERSIONS:
         print(
-            f"Warning: Recipe uses schema version '{recipe_ver}', but this run-recipe.py supports: {SUPPORTED_VERSIONS}"
+            f"Error: Unsupported recipe schema version '{recipe_ver}'. Supported versions: {SUPPORTED_VERSIONS}"
         )
-        print("Some features may not work correctly. Consider updating run-recipe.py.")
+        sys.exit(1)
 
+    if recipe_ver == "1" and (
+        "additional_models" in recipe or "model_revisions" in recipe
+    ):
+        print(
+            "Error: additional_models and model_revisions require recipe schema version '2'."
+        )
+        sys.exit(1)
+
+    model = recipe.get("model")
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        print("Error: Recipe field 'model' must be a non-empty string.")
+        sys.exit(1)
+
+    additional_models = recipe.get("additional_models", [])
+    if not isinstance(additional_models, list) or any(
+        not isinstance(item, str) or not item.strip() for item in additional_models
+    ):
+        print("Error: Recipe field 'additional_models' must be a list of non-empty strings.")
+        sys.exit(1)
+
+    declared_models: list[str] = []
+    for declared_model in [model, *additional_models]:
+        if declared_model is not None and declared_model not in declared_models:
+            declared_models.append(declared_model)
+
+    model_revisions = recipe.get("model_revisions", {})
+    if not isinstance(model_revisions, dict):
+        print("Error: Recipe field 'model_revisions' must be a mapping.")
+        sys.exit(1)
+    if recipe_ver == "2":
+        missing_revisions = [
+            declared_model
+            for declared_model in declared_models
+            if declared_model not in model_revisions
+        ]
+        unknown_revisions = [
+            declared_model
+            for declared_model in model_revisions
+            if declared_model not in declared_models
+        ]
+        if missing_revisions or unknown_revisions:
+            print(
+                "Error: model_revisions must contain exactly every declared model. "
+                f"Missing: {missing_revisions}; unknown: {unknown_revisions}"
+            )
+            sys.exit(1)
+        if any(
+            not isinstance(revision, str)
+            or re.fullmatch(r"[0-9a-f]{40}", revision) is None
+            for revision in model_revisions.values()
+        ):
+            print(
+                "Error: Recipe model revisions must be immutable 40-character lowercase commit SHAs."
+            )
+            sys.exit(1)
+
+    # Set defaults for optional fields
+    recipe.setdefault("description", "")
+    recipe.setdefault("model", None)
+    recipe.setdefault("additional_models", [])
+    recipe.setdefault("model_revisions", {})
+    recipe.setdefault("mods", [])
+    recipe.setdefault("defaults", {})
+    recipe.setdefault("env", {})
+    recipe.setdefault("build_args", [])
+    recipe.setdefault("cluster_only", False)
+    recipe.setdefault("solo_only", False)
     return recipe
 
 
@@ -287,7 +373,7 @@ def list_recipes() -> None:
             desc = recipe.get("description", "")
             container = recipe.get("container", "vllm-node")
             build_args = recipe.get("build_args", [])
-            model = recipe.get("model", "")
+            models = get_recipe_models(recipe)
             mods = recipe.get("mods", [])
             cluster_only = recipe.get("cluster_only", False)
             solo_only = recipe.get("solo_only", False)
@@ -296,8 +382,11 @@ def list_recipes() -> None:
             print(f"    Name: {name}")
             if desc:
                 print(f"    Description: {desc}")
-            if model:
-                print(f"    Model: {model}")
+            if models:
+                print(f"    Model: {format_model_ref(recipe, models[0])}")
+                if len(models) > 1:
+                    refs = [format_model_ref(recipe, model) for model in models[1:]]
+                    print(f"    Additional models: {', '.join(refs)}")
             if cluster_only:
                 print("    Cluster only: Yes")
             if solo_only:
@@ -399,7 +488,11 @@ def build_image(
     return result.returncode == 0
 
 
-def download_model(model: str, copy_to: list[str] | None = None) -> bool:
+def download_model(
+    model: str,
+    revision: str | None = None,
+    copy_to: list[str] | None = None,
+) -> bool:
     """
     Download model from HuggingFace using hf-download.sh.
 
@@ -414,6 +507,7 @@ def download_model(model: str, copy_to: list[str] | None = None) -> bool:
 
     Args:
         model: HuggingFace model ID (e.g., 'Salyut1/GLM-4.7-NVFP4')
+        revision: Optional exact HuggingFace revision to download
         copy_to: List of worker hostnames to copy model cache to
 
     Returns:
@@ -424,10 +518,12 @@ def download_model(model: str, copy_to: list[str] | None = None) -> bool:
         return False
 
     cmd = [str(DOWNLOAD_SCRIPT), model]
+    if revision:
+        cmd.extend(["--revision", revision])
     if copy_to:
         cmd.extend(["--copy-to", ",".join(copy_to), "--copy-parallel"])
 
-    print(f"Downloading model '{model}'...")
+    print(f"Downloading model '{model}'{f' at revision {revision}' if revision else ''}...")
     if copy_to:
         print(f"Will copy to: {', '.join(copy_to)}")
 
@@ -435,7 +531,7 @@ def download_model(model: str, copy_to: list[str] | None = None) -> bool:
     return result.returncode == 0
 
 
-def check_model_exists(model: str) -> bool:
+def check_model_exists(model: str, revision: str | None = None) -> bool:
     """
     Check if a model exists in the HuggingFace cache.
 
@@ -448,6 +544,7 @@ def check_model_exists(model: str) -> bool:
 
     Args:
         model: HuggingFace model ID (e.g., 'org/model-name')
+        revision: Optional exact snapshot commit required in the cache
 
     Returns:
         True if model appears to be fully downloaded, False otherwise
@@ -458,8 +555,9 @@ def check_model_exists(model: str) -> bool:
     cache_path = Path.home() / ".cache" / "huggingface" / "hub" / cache_name
 
     if cache_path.exists():
-        # Check for snapshots directory which indicates complete download
         snapshots = cache_path / "snapshots"
+        if revision:
+            return (snapshots / revision).is_dir()
         if snapshots.exists() and any(snapshots.iterdir()):
             return True
     return False
@@ -520,6 +618,12 @@ def generate_launch_script(
     """
     # Merge defaults with overrides
     params = {**recipe.get("defaults", {}), **overrides}
+    if recipe.get("model") is not None:
+        # Primary artifact metadata is runner-owned, not an overridable default.
+        params["model"] = recipe["model"]
+        revision = get_model_revision(recipe, recipe["model"])
+        if revision:
+            params["model_revision"] = revision
 
     # Build the script
     lines = ["#!/bin/bash", f"# Generated from recipe: {recipe['name']}", ""]
@@ -1070,8 +1174,9 @@ Examples:
 
     # Determine container image
     container = args.container_override or recipe["container"]
-    model = recipe.get("model")
+    models = get_recipe_models(recipe)
     build_args = recipe.get("build_args", [])
+    explicit_prebuilt_image = "--prebuilt-runner-image" in build_args
 
     # Parse nodes - check command line first, then .env file, then autodiscover
     nodes = parse_nodes(args.nodes) if not args.solo else []
@@ -1180,8 +1285,11 @@ Examples:
         print(f"Container: {container}")
         if build_args:
             print(f"Build args: {' '.join(build_args)}")
-        if model:
-            print(f"Model: {model}")
+        if models:
+            print(f"Model: {format_model_ref(recipe, models[0])}")
+            if len(models) > 1:
+                refs = [format_model_ref(recipe, model) for model in models[1:]]
+                print(f"Additional models: {', '.join(refs)}")
         if cluster_only:
             print("Cluster only: Yes (model too large for single node)")
         if solo_only:
@@ -1215,7 +1323,7 @@ Examples:
     if args.build_only or args.setup or args.force_build:
         if args.dry_run:
             image_exists = check_image_exists(container)
-            if args.force_build or not image_exists:
+            if args.force_build or not image_exists or explicit_prebuilt_image:
                 print(f"Would build container: {container}")
                 if copy_targets:
                     print(f"  Would copy to: {', '.join(copy_targets)}")
@@ -1227,7 +1335,7 @@ Examples:
         else:
             image_exists = check_image_exists(container)
 
-            if args.force_build or not image_exists:
+            if args.force_build or not image_exists or explicit_prebuilt_image:
                 print("=== Building Container ===")
                 if not build_image(container, copy_targets, build_args):
                     print("Error: Failed to build container")
@@ -1254,27 +1362,37 @@ Examples:
             return 0
 
     # --- Download Phase ---
-    if model and (args.download_only or args.setup or args.force_download):
-        if args.dry_run:
-            model_exists = check_model_exists(model)
-            if args.force_download or not model_exists:
-                print(f"Would download model: {model}")
-                if copy_targets:
-                    print(f"  Would copy to: {', '.join(copy_targets)}")
-            else:
-                print(f"Model '{model}' already exists in cache.")
-            print()
-        else:
-            model_exists = check_model_exists(model)
+    if models and (args.download_only or args.setup or args.force_download):
+        for model in models:
+            revision = get_model_revision(recipe, model)
+            model_ref = format_model_ref(recipe, model)
+            model_exists = check_model_exists(model, revision)
+            needs_worker_sync = bool(copy_targets)
 
-            if args.force_download or not model_exists:
-                print("=== Downloading Model ===")
-                if not download_model(model, copy_targets):
-                    print("Error: Failed to download model")
+            if args.dry_run:
+                if args.force_download or not model_exists:
+                    print(f"Would download model: {model_ref}")
+                    if copy_targets:
+                        print(f"  Would copy to: {', '.join(copy_targets)}")
+                elif needs_worker_sync:
+                    print(f"Would sync cached model to workers: {model_ref}")
+                    print(f"  Would copy to: {', '.join(copy_targets)}")
+                else:
+                    print(f"Model '{model_ref}' already exists in cache.")
+                print()
+                continue
+
+            if args.force_download or not model_exists or needs_worker_sync:
+                if model_exists and needs_worker_sync and not args.force_download:
+                    print("=== Syncing Cached Model ===")
+                else:
+                    print("=== Downloading Model ===")
+                if not download_model(model, revision, copy_targets):
+                    print(f"Error: Failed to download or sync model: {model_ref}")
                     return 1
                 print()
             else:
-                print(f"Model '{model}' already exists in cache.")
+                print(f"Model '{model_ref}' already exists in cache.")
                 print()
 
         if args.download_only:

@@ -55,6 +55,8 @@ jobs:
         chmod +x tests/test_recipes.sh tests/test_launch_cluster_image_sync.sh
         chmod +x tests/test_launch_cluster_vllm_pr.sh
         chmod +x tests/test_launch_cluster_earlyoom.sh
+        chmod +x tests/test_glm53_mods.sh
+        chmod +x tests/test_build_and_copy.sh
     
     - name: Test Qwen3-Next AutoRound compatibility mod
       run: python3 tests/test_qwen3_next_autoround_mod.py
@@ -79,6 +81,8 @@ jobs:
         ./tests/test_launch_cluster_vllm_pr.sh
         ./tests/test_launch_cluster_earlyoom.sh
         python3 tests/test_launch_cluster_networking.py
+        ./tests/test_glm53_mods.sh
+        ./tests/test_build_and_copy.sh
     
     - name: Verify all recipes with dry-run
       run: |

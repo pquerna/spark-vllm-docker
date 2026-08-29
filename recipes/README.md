@@ -104,10 +104,114 @@ Options:
 | `--force-download` | Re-download even if model exists |
 | `--dry-run` | Show what would happen without executing |
 
+## GLM-5.3-Flash NVFP4 + DFlash2 on Two DGX Sparks
+
+`glm-5.3-flash-nvfp4-dflash2.yaml` runs the current GLM-5.3-Flash
+NVFP4 checkpoint with DFlash2 speculative decoding across exactly two GB10
+nodes. It uses native vLLM multiprocessing, FP8 E4M3 KV cache, a 262,144-token
+maximum context, and a profiler-sized KV pool.
+
+The recipe pins every external artifact:
+
+- target: `LibertAIDAI/GLM-5.3-Flash-NVFP4` at
+  `357b45cc73a07a541cede88861f7736c9487ebf7` (MIT);
+- DFlash2 draft: `incoai/GLM-5.3-Flash-DFlash2` at
+  `dc77ff1c99eeb2df044ee3d4f0094eb033fee410`
+  (CC-BY-NC-ND-4.0; verify that your use is non-commercial and otherwise
+  complies with the model license);
+- community runtime:
+  `ghcr.io/tonyd2wild/vllm-glm53-flash:sm121-v11-dflash2` at manifest
+  `sha256:4def0ef644cb2e9814136dcffd5e385e21bc594f48f3b292234051904abe85a6`.
+
+The runtime image is maintained outside this repository. It contains the
+GLM/SM121 and DFlash2 engine patches, but no weights. The recipe adds a
+fail-closed GB10 top-k guard at launch. It also verifies and reapplies
+`vm.swappiness=0` on both hosts before the engine starts; this requires the
+default privileged containers and is repeated on every launch because the
+kernel setting does not survive a reboot. The existing cache-drop mod remains
+active during model loading.
+
+### Prepare and launch
+
+Discover and save the two-node topology once:
+
+```bash
+./run-recipe.sh --discover
+```
+
+Inspect the complete image, download, mod, network, and vLLM command without
+changing either node:
+
+```bash
+./run-recipe.sh glm-5.3-flash-nvfp4-dflash2 --dry-run
+```
+
+On the first deployment, pull and copy the pinned image, download and copy both
+model snapshots, then launch:
+
+```bash
+./run-recipe.sh glm-5.3-flash-nvfp4-dflash2 --setup
+```
+
+Later launches can reuse the prepared artifacts:
+
+```bash
+./run-recipe.sh glm-5.3-flash-nvfp4-dflash2
+```
+
+The target weights are approximately 182 GiB and the current draft snapshot is
+approximately 2.34 GB. Allow roughly 15 minutes for the initial 120-shard load;
+the first inference also JIT-compiles DFlash kernels. DFlash drafting is
+text-only: multimodal requests still run, but are not speculated.
+
+### Verify the live server
+
+Use `/health` for readiness. `/v1/models` can return successfully before the
+engine is usable.
+
+```bash
+until curl -fsS http://HEAD_NODE_IP:8000/health >/dev/null; do sleep 20; done
+
+curl -fsS http://HEAD_NODE_IP:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "glm-5.3-flash",
+    "messages": [{"role": "user", "content": "Explain why 17 * 23 is 391."}],
+    "max_tokens": 256,
+    "temperature": 0
+  }'
+```
+
+Thinking is on by default. The recipe uses the checkpoint's MIT-licensed chat
+template and vLLM's `deepseek_r1` reasoning parser, so verify that the response
+contains a separated reasoning field and final content. It uses the `glm47`
+tool parser; verify one structured tool call before routing agent traffic.
+
+Do not add `--kv-cache-memory`. The pinned runtime's explicit KV sizes bypass
+activation-peak subtraction and can survive warmup but fail on long prompts.
+The recipe keeps `--gpu-memory-utilization 0.85` and lets every rank profile;
+inspect both rank logs for available-memory and KV-pool values before trusting
+long-context capacity. The upstream source reports 581,040 profiler-sized KV
+tokens and survival of a 28,818-token prompt, but those are source-reported
+observations, not capacity guarantees.
+
+The upstream project reports 46.9 tok/s for one warm code prompt at 74.1% draft
+acceptance, 47.5 aggregate tok/s at concurrency four, and a 56.2 tok/s peak at
+concurrency five in its 400-token sweep. This recipe's thinking-on,
+checkpoint-template default differs from that benchmark profile, and the
+upstream run did not record its exact weight revisions. Treat those numbers as
+context, not a reproducible promise.
+
+The recipe intentionally does not import the upstream host OOM watchdog, fixed
+NIC names, fixed node IPs, or unlicensed custom chat template. Repository
+autodiscovery owns interfaces and addresses. Keep `--enforce-eager`; CUDA graph
+operation was not the validated DFlash2 lane.
+
 ## Recipe Format
 
 ```yaml
 # Required fields
+recipe_version: "1"
 name: Human-readable name
 container: docker-image-name
 command: |
@@ -118,6 +222,13 @@ command: |
 # Optional fields
 description: What this recipe does
 model: org/model-name              # HuggingFace model ID for --setup downloads
+
+# Schema v2 supports multiple immutable model artifacts
+additional_models:
+  - org/draft-model
+model_revisions:
+  org/model-name: 0123456789abcdef0123456789abcdef01234567
+  org/draft-model: 89abcdef0123456789abcdef0123456789abcdef
 cluster_only: false                # Set to true if model requires cluster mode
 build_args:                        # Extra args for build-and-copy.sh
   - --exp-mxfp4                    # e.g., for MXFP4 Dockerfile
@@ -142,10 +253,11 @@ The `build_args` field passes flags to `build-and-copy.sh`:
 | `--exp-mxfp4` | Use MXFP4 Dockerfile (for MXFP4 quantized models) |
 | `--exp-b12x` | Use the B12X image profile, which defaults to the `vllm-node-b12x` tag |
 | `--use-wheels` | Build the runner image from prebuilt or local wheels instead of pulling `eugr/spark-vllm:latest` |
+| `--prebuilt-runner-image <ref>` | Pull and locally tag an explicit prebuilt runner; incompatible with source/wheel image builds |
 
 ### Parameter Substitution
 
-Use `{param_name}` in the command to substitute values from defaults or CLI overrides:
+Use `{param_name}` in the command to substitute values from defaults or CLI overrides. `{model}` and, for schema v2, `{model_revision}` are reserved values from recipe artifact metadata:
 
 ```yaml
 defaults:
@@ -310,7 +422,7 @@ These arguments are appended to the end of the generated vLLM command after all 
 ## Creating a Recipe
 
 1. Create a new `.yaml` file in `recipes/`
-2. Specify required fields: `name`, `container`, `command`
+2. Specify required fields: `recipe_version`, `name`, `container`, `command`
 3. Add `build_args` if your model needs special build options
 4. Add `mods` if your model needs patches
 5. Set `cluster_only: true` if model is too large for single node

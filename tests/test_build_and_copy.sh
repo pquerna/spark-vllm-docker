@@ -292,6 +292,43 @@ test_custom_tag_uses_prebuilt_custom_tag() {
     pass "custom tag pulls prebuilt image under requested tag"
 }
 
+test_explicit_prebuilt_source_pulls_exact_reference() {
+    setup_fixture
+    local source="ghcr.io/example/vllm:tested@sha256:0123456789abcdef"
+    run_build \
+        --prebuilt-runner-image "$source" \
+        --prebuilt-runner-image "$source" \
+        -t custom-vllm || fail "explicit prebuilt run failed"
+    assert_log_contains '^docker pull ghcr\.io/example/vllm:tested@sha256:0123456789abcdef$'
+    assert_log_contains '^docker tag ghcr\.io/example/vllm:tested@sha256:0123456789abcdef custom-vllm$'
+    assert_log_not_contains '^docker build'
+    pass "explicit prebuilt image reference is pulled and tagged"
+}
+
+test_conflicting_prebuilt_sources_fail() {
+    setup_fixture
+    if run_build \
+        --prebuilt-runner-image ghcr.io/example/vllm:first \
+        --prebuilt-runner-image ghcr.io/example/vllm:second; then
+        fail "conflicting prebuilt sources unexpectedly succeeded"
+    fi
+    assert_output_contains 'Conflicting --prebuilt-runner-image values'
+    pass "conflicting explicit prebuilt image references fail"
+}
+
+test_explicit_prebuilt_rejects_local_build_flags() {
+    setup_fixture
+    if run_build \
+        --prebuilt-runner-image ghcr.io/example/vllm:tested \
+        --rebuild-vllm; then
+        fail "explicit prebuilt source with local build flags unexpectedly succeeded"
+    fi
+    assert_output_contains 'Error: .*prebuilt-runner-image is incompatible'
+    assert_log_not_contains '^docker pull'
+    assert_log_not_contains '^docker build'
+    pass "explicit prebuilt image rejects local build flags"
+}
+
 test_default_gpu_arch_stays_prebuilt() {
     setup_fixture
     run_build --gpu-arch 12.1a || fail "default gpu arch run failed"
@@ -1683,6 +1720,9 @@ test_b12x_cache_integrity_patch() {
 test_default_uses_prebuilt
 test_tf5_uses_prebuilt_tf5_tag
 test_custom_tag_uses_prebuilt_custom_tag
+test_explicit_prebuilt_source_pulls_exact_reference
+test_conflicting_prebuilt_sources_fail
+test_explicit_prebuilt_rejects_local_build_flags
 test_default_gpu_arch_stays_prebuilt
 test_non_default_gpu_arch_uses_wheel_build
 test_default_prebuilt_ignores_local_flashinfer_arch

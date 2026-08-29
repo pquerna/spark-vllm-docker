@@ -8,6 +8,7 @@ START_TIME=$(date +%s)
 IMAGE_TAG="vllm-node"
 IMAGE_TAG_SET=false
 PREBUILT_RUNNER_IMAGE="eugr/spark-vllm:latest"
+PREBUILT_RUNNER_IMAGE_SET=false
 PREBUILT_B12X_RUNNER_IMAGE="eugr/spark-vllm-b12x:latest"
 USE_WHEELS=false
 REBUILD_FLASHINFER=false
@@ -626,6 +627,7 @@ promote_wheel_set() {
 usage() {
     echo "Usage: $0 [OPTIONS]"
     echo "  -t, --tag <tag>               : Local image tag (default: 'vllm-node'; preset tags: 'vllm-node-tf5', 'vllm-node-mxfp4', or 'vllm-node-b12x')"
+    echo "  --prebuilt-runner-image <ref> : Pull this runner image instead of the default; incompatible with local image builds"
     echo "  --use-wheels                  : Build only the runner from precompiled wheels; never implicitly build source."
     echo "  --gpu-arch <arch>             : GPU architecture for NCCL, wheel, and source builds (default: '${DEFAULT_GPU_ARCH_LIST}')"
     echo "  --rebuild-flashinfer          : Force rebuild of FlashInfer wheels (ignore cached wheels)"
@@ -682,6 +684,19 @@ CONFIG_FILE_SET=false
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         -t|--tag) IMAGE_TAG="$2"; IMAGE_TAG_SET=true; shift ;;
+        --prebuilt-runner-image)
+            if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+                echo "Error: --prebuilt-runner-image requires an image reference."
+                exit 1
+            fi
+            if [ "$PREBUILT_RUNNER_IMAGE_SET" = true ] && [ "$PREBUILT_RUNNER_IMAGE" != "$2" ]; then
+                echo "Error: Conflicting --prebuilt-runner-image values: '$PREBUILT_RUNNER_IMAGE' and '$2'."
+                exit 1
+            fi
+            PREBUILT_RUNNER_IMAGE="$2"
+            PREBUILT_RUNNER_IMAGE_SET=true
+            shift
+            ;;
         --use-wheels) USE_WHEELS=true ;;
         --gpu-arch) GPU_ARCH_LIST="$2"; GPU_ARCH_SET=true; shift ;;
         --rebuild-flashinfer) REBUILD_FLASHINFER=true ;;
@@ -1042,6 +1057,29 @@ if [ "$FORCE_VLLM_DOWNLOAD" = true ]; then CUSTOM_BUILD_REQUESTED=true; fi
 if [ -n "$VLLM_PRS" ]; then CUSTOM_BUILD_REQUESTED=true; fi
 if [ "$APPLY_PRESET_VLLM_PRS" = true ]; then CUSTOM_BUILD_REQUESTED=true; fi
 if [ -n "$FLASHINFER_PRS" ]; then CUSTOM_BUILD_REQUESTED=true; fi
+
+if [ "$PREBUILT_RUNNER_IMAGE_SET" = true ]; then
+    if [ "$NO_BUILD" = true ]; then
+        echo "Error: --prebuilt-runner-image is incompatible with --no-build."
+        exit 1
+    fi
+    if [ "$CLEANUP_MODE" = true ]; then
+        echo "Error: --prebuilt-runner-image is incompatible with --cleanup."
+        exit 1
+    fi
+    if [ "$USE_WHEELS" = true ]; then
+        echo "Error: --prebuilt-runner-image is incompatible with --use-wheels."
+        exit 1
+    fi
+    if [ "$EXP_MXFP4" = true ] || [ "$EXP_B12X" = true ]; then
+        echo "Error: --prebuilt-runner-image is incompatible with experimental image presets."
+        exit 1
+    fi
+    if [ "$CUSTOM_BUILD_REQUESTED" = true ]; then
+        echo "Error: --prebuilt-runner-image is incompatible with options that build or modify the runner image."
+        exit 1
+    fi
+fi
 
 # Only local wheel/image builds consume the wheel cache. A normal default invocation
 # still pulls the prebuilt runner even if the local wheel cache targets another
