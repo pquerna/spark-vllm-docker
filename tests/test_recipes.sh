@@ -701,12 +701,16 @@ EOF
     rm -f "$config_file"
 
     if echo "$output" | grep -Fq "ghcr.io/tonyd2wild/vllm-glm53-flash:sm121-v11-dflash2@sha256:4def0ef644cb2e9814136dcffd5e385e21bc594f48f3b292234051904abe85a6" && \
+       echo "$output" | grep -Fq "RedHatAI/GLM-5.3-Flash-NVFP4@36c184c6cda000a481711306df5adde42f63321a" && \
        echo "$output" | grep -Fq "incoai/GLM-5.3-Flash-DFlash2@dc77ff1c99eeb2df044ee3d4f0094eb033fee410" && \
        echo "$output" | grep -Fq "mods/glm53-host-memory" && \
-       echo "$output" | grep -Fq -- "models--LibertAIDAI--GLM-5.3-Flash-NVFP4/snapshots/357b45cc73a07a541cede88861f7736c9487ebf7" && \
+       echo "$output" | grep -Fq -- "models--RedHatAI--GLM-5.3-Flash-NVFP4/snapshots/36c184c6cda000a481711306df5adde42f63321a" && \
        echo "$output" | grep -Fq -- "models--incoai--GLM-5.3-Flash-DFlash2/snapshots/dc77ff1c99eeb2df044ee3d4f0094eb033fee410" && \
-       echo "$output" | grep -Fq -- "--reasoning-parser deepseek_r1" && \
+       echo "$output" | grep -Fq 'export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"' && \
+       echo "$output" | grep -Fq -- "--reasoning-parser glm45" && \
        echo "$output" | grep -Fq -- "--tool-call-parser glm47" && \
+       ! echo "$output" | grep -Fq "LibertAIDAI/GLM-5.3-Flash-NVFP4" && \
+       ! echo "$output" | grep -Fq -- "--reasoning-parser deepseek_r1" && \
        ! echo "$output" | grep -Fq -- "--kv-cache-memory" && \
        ! echo "$output" | grep -Fq -- "--distributed-executor-backend" && \
        ! echo "$output" | grep -Fq -- "--draft-tensor-parallel-size" && \

@@ -69,16 +69,30 @@ echo '[PASS] top-k patch rejects unknown source'
 
 swappiness="$TMP_DIR/swappiness"
 printf '60\n' > "$swappiness"
-SWAPPINESS_PATH="$swappiness" "$HOST_MEMORY_MOD" | grep -Fq 'vm.swappiness=0 verified'
+swaps="$TMP_DIR/swaps"
+printf 'Filename\tType\tSize\tUsed\tPriority\n/swap.img\tfile\t16777212\t0\t-2\n' > "$swaps"
+SWAPS_PATH="$swaps" SWAPPINESS_PATH="$swappiness" "$HOST_MEMORY_MOD" |
+    grep -Fq 'active swap and vm.swappiness=0 verified'
 if [ "$(cat "$swappiness")" != "0" ]; then
     echo "[FAIL] host-memory mod did not set swappiness to zero" >&2
     exit 1
 fi
-SWAPPINESS_PATH="$swappiness" "$HOST_MEMORY_MOD" >/dev/null
+SWAPS_PATH="$swaps" SWAPPINESS_PATH="$swappiness" "$HOST_MEMORY_MOD" >/dev/null
 
-echo '[PASS] host-memory preflight sets and verifies swappiness'
+echo '[PASS] host-memory preflight verifies active swap and swappiness'
 
-if SWAPPINESS_PATH="$TMP_DIR/missing" "$HOST_MEMORY_MOD" >/dev/null 2>&1; then
+no_swap="$TMP_DIR/no-swap"
+printf 'Filename\tType\tSize\tUsed\tPriority\n' > "$no_swap"
+if SWAPS_PATH="$no_swap" SWAPPINESS_PATH="$swappiness" \
+    "$HOST_MEMORY_MOD" >/dev/null 2>&1; then
+    echo "[FAIL] host-memory preflight accepted disabled swap" >&2
+    exit 1
+fi
+
+echo '[PASS] host-memory preflight rejects disabled swap'
+
+if SWAPS_PATH="$swaps" SWAPPINESS_PATH="$TMP_DIR/missing" \
+    "$HOST_MEMORY_MOD" >/dev/null 2>&1; then
     echo "[FAIL] host-memory preflight accepted a missing sysctl" >&2
     exit 1
 fi

@@ -113,8 +113,10 @@ maximum context, and a profiler-sized KV pool.
 
 The recipe pins every external artifact:
 
-- target: `LibertAIDAI/GLM-5.3-Flash-NVFP4` at
-  `357b45cc73a07a541cede88861f7736c9487ebf7` (MIT);
+- target: `RedHatAI/GLM-5.3-Flash-NVFP4` at
+  `36c184c6cda000a481711306df5adde42f63321a`
+  (compressed-tensors NVFP4; its model card does not declare a license, so
+  verify the terms for your use);
 - DFlash2 draft: `incoai/GLM-5.3-Flash-DFlash2` at
   `dc77ff1c99eeb2df044ee3d4f0094eb033fee410`
   (CC-BY-NC-ND-4.0; verify that your use is non-commercial and otherwise
@@ -125,15 +127,22 @@ The recipe pins every external artifact:
 
 The runtime image is maintained outside this repository. It contains the
 GLM/SM121 and DFlash2 engine patches, but no weights. The recipe adds a
-fail-closed GB10 top-k guard at launch. It also verifies and reapplies
-`vm.swappiness=0` on both hosts before the engine starts; this requires the
-default privileged containers and is repeated on every launch because the
-kernel setting does not survive a reboot. The existing cache-drop mod remains
-active during model loading.
+fail-closed GB10 top-k guard at launch. It also requires active swap, verifies
+and reapplies `vm.swappiness=0` on both hosts before the engine starts, and
+refuses to launch when either condition is absent. This requires the default
+privileged containers and is repeated on every launch because the kernel
+setting does not survive a reboot. The existing cache-drop mod remains active
+during model loading.
+
+The target uses compressed-tensors NVFP4 instead of the legacy ModelOpt
+checkpoint. This avoids the intermittent invalid byte-token IDs tracked in
+vLLM issue #54150 and reduces the weight file count from 120 to 10. The
+checkpoint's `chat_template.jinja` includes the image and video placeholders
+required by vLLM's multimodal processor.
 
 The pinned runtime's multimodal processor opens `processor_config.json` from a
 filesystem path rather than resolving a HuggingFace repository ID. The serve
-command therefore uses the exact commit snapshot paths inside the launcher's
+command therefore uses exact commit snapshot paths inside the launcher's
 standard HuggingFace cache mount for both target and draft. No custom model
 bind mount is required.
 
@@ -166,9 +175,10 @@ Later launches can reuse the prepared artifacts:
 ```
 
 The target weights are approximately 182 GiB and the current draft snapshot is
-approximately 2.34 GB. Allow roughly 15 minutes for the initial 120-shard load;
-the first inference also JIT-compiles DFlash kernels. DFlash drafting is
-text-only: multimodal requests still run, but are not speculated.
+approximately 2.34 GB. The compressed-tensors target has 10 large weight
+shards instead of the legacy checkpoint's 120; the first inference also
+JIT-compiles DFlash kernels. DFlash drafting is text-only: multimodal requests
+still run, but are not speculated.
 
 ### Verify the live server
 
@@ -188,8 +198,8 @@ curl -fsS http://HEAD_NODE_IP:8000/v1/chat/completions \
   }'
 ```
 
-Thinking is on by default. The recipe uses the checkpoint's MIT-licensed chat
-template and vLLM's `deepseek_r1` reasoning parser, so verify that the response
+Thinking is on by default. The recipe uses the checkpoint's multimodal chat
+template and vLLM's `glm45` reasoning parser, so verify that the response
 contains a separated reasoning field and final content. It uses the `glm47`
 tool parser; verify one structured tool call before routing agent traffic.
 
