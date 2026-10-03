@@ -313,6 +313,16 @@ for additional launcher options.
 
 ## CHANGELOG
 
+### Fork: DeepSeek V4.1 Flash EXL3 on two Sparks
+
+Added `deepseek-v4.1-flash-exl3-2.9bpw`: a pinned SM121 runtime and overlays,
+text-only TP2 with DSpark, and file-backed Engram. Schema-v2 `model_files`
+selects exact files from pinned additional checkpoints, avoiding a full native
+DeepSeek download. Setup uses the existing Hub cache and cluster distribution
+workflow, without a nested launcher or NFS requirement. Initial defaults are
+128k context and a fixed 1 GiB KV pool; see
+[preparation and memory requirements](recipes/README.md#deepseek-v41-flash-exl3-29bpw-on-two-dgx-sparks).
+
 ### 2026-10-02
 
 `hf-download.sh` now supports model cache management locally and across the

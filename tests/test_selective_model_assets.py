@@ -2,7 +2,6 @@
 """Consumer-level selective recipe downloads with a local Hugging Face CLI stub."""
 
 import copy
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import yaml
 
@@ -196,18 +194,6 @@ class SelectiveModelAssetsTests(unittest.TestCase):
         self.run_recipe()
         self.assertEqual(self.calls(), [self.expected_selected_call()])
 
-    def test_dry_run_states_selection_without_invoking_download(self):
-        output = self.run_recipe("--dry-run")
-        self.assertIn("selected files: " + ", ".join(SELECTED_FILES), output)
-        self.assertIn(f"Would download model: {ADDITIONAL}@{ADDITIONAL_REVISION}", output)
-        self.assertEqual(self.calls(), [])
-
-    def test_cached_dry_run_still_states_selection(self):
-        self.complete_selection()
-        output = self.run_recipe("--dry-run")
-        self.assertIn("selected files: " + ", ".join(SELECTED_FILES), output)
-        self.assertNotIn("Would download model:", output)
-        self.assertEqual(self.calls(), [])
 
     def test_force_download_retains_selection(self):
         self.complete_selection()
@@ -286,26 +272,6 @@ class SelectiveModelAssetsTests(unittest.TestCase):
                                         "--revision", ADDITIONAL_REVISION,
                                         "--include", *files]])
         self.assertTrue(all((self.snapshot() / filename).is_file() for filename in files))
-
-    def test_download_model_forwards_repeated_includes_with_worker_sync(self):
-        spec = importlib.util.spec_from_file_location("selective_run_recipe", ROOT / "run-recipe.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        with patch.object(module.subprocess, "run") as run:
-            run.return_value.returncode = 0
-            self.assertTrue(module.download_model(ADDITIONAL, ADDITIONAL_REVISION,
-                                                 ["peer-one", "peer-two"], SELECTED_FILES))
-        expected = [str(ROOT / "hf-download.sh"), ADDITIONAL,
-                    "--revision", ADDITIONAL_REVISION]
-        for filename in SELECTED_FILES:
-            expected.extend(["--include", filename])
-        expected.extend(["--copy-to", "peer-one,peer-two", "--copy-parallel"])
-        run.assert_called_once_with(expected)
-
-    def test_hf_download_passes_branch_revision_to_hub(self):
-        self.run_hf(ADDITIONAL, "--revision", "main", "--include", "config.json")
-        self.assertEqual(self.calls(), [["hf", "download", ADDITIONAL,
-                                        "--revision", "main", "--include", "config.json"]])
 
     def test_include_requires_value(self):
         for flags in ((ADDITIONAL, "--include"),

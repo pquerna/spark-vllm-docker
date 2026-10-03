@@ -64,6 +64,9 @@ jobs:
     - name: Test Hugging Face cache ownership repair
       run: python3 tests/test_hf_download_permissions.py
 
+    - name: Test pinned selective model assets
+      run: python3 tests/test_selective_model_assets.py
+
     - name: Test Hugging Face cache management and copies
       run: |
         python3 tests/test_hf_cache_management.py

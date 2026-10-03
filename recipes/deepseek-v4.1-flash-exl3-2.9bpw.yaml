@@ -76,6 +76,7 @@ env:
   NCCL_PROTO: "^LL128"
   NCCL_MAX_NCHANNELS: "8"
 command: |
+  set -e
   ulimit -l unlimited
   ulimit -s 65536
   vllm serve /root/.cache/huggingface/hub/models--Mia-AiLab--DeepSeek-V4.1-Flash-EXL3-2.9bpw/snapshots/64ba41b6c916a587db06eae2e19b7845f7be6e6b \

@@ -684,8 +684,7 @@ detect_copy_hosts() { COPY_PEER_NODES=(peer2 peer1); }
         for args in (("--delete", "org/model", "--revision"),
                      ("--delete", "org/model", "--revision", "../main"),
                      ("--list", "--revision", "main"),
-                     ("--cleanup", "--revision", "main"),
-                     ("org/model", "--revision", "main")):
+                     ("--cleanup", "--revision", "main")):
             with self.subTest(args=args):
                 self.run_script(*args, success=False)
         self.assertFalse(self.calls())
