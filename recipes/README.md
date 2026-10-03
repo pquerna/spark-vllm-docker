@@ -147,6 +147,20 @@ The API serves `DeepSeek-v4.1-Flash-EXL3` on port 8000 by default. Increase
 context/concurrency only after measuring long-prefill memory on the target
 cluster. See [the runtime mod](../mods/deepseek-v41-exl3/README.md).
 
+Validated on two GB10 nodes with this pinned image, overlays and recipe:
+
+- SM121 EXL3 GPU kernel and Engram dequantization checks on both nodes;
+- arithmetic generation, automatic tool calls, and Responses `input_text`;
+- retrieval from a 125,496-token chat prompt;
+- two concurrent independent 120,024-token chat prompts;
+- live DSpark draft counters incrementing.
+
+The engine reported 98.9 GiB of model memory per rank and a 265,251-token KV
+capacity with the explicit 1 GiB pool. These are observations for this pinned
+runtime, not guarantees for different contexts, concurrency, quantizations,
+or checkpoints. Serving is started in daemon mode; the recipe does not install
+a host boot-time supervisor or change an existing model's systemd unit.
+
 ## GLM-5.3-Flash NVFP4 + DFlash2 on Two DGX Sparks
 
 `glm-5.3-flash-nvfp4-dflash2.yaml` runs the current GLM-5.3-Flash
