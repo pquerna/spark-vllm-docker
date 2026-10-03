@@ -104,6 +104,49 @@ Options:
 | `--force-download` | Re-download even if model exists |
 | `--dry-run` | Show what would happen without executing |
 
+## DeepSeek V4.1 Flash EXL3 2.9bpw on Two DGX Sparks
+
+`deepseek-v4.1-flash-exl3-2.9bpw.yaml` uses Mia's pinned ARM64 SM121 runtime,
+not the standard vLLM or GLM image. Its checksum-pinned runtime mod installs
+the matching Python overlays, chat template, per-tensor quantization map, and
+Responses API tokenizer fix before either rank starts.
+
+The recipe downloads the pinned EXL3 checkpoint (about 196 GiB) and only four
+files from the original checkpoint: Engram shards 47/48, config, and index
+(about 189 GiB). Both ranks read Engram rows directly from their local Hub
+cache; the native tables are neither loaded wholesale into RAM nor duplicated
+into a separate staging directory. Allow at least 450 GiB free per node for
+assets and runtime overhead. No NFS server or second cluster launcher is used.
+
+Run from the head Spark, using its existing discovered `.env`:
+
+```bash
+./run-recipe.sh deepseek-v4.1-flash-exl3-2.9bpw --dry-run
+# Prepare without replacing a currently served model:
+./run-recipe.sh deepseek-v4.1-flash-exl3-2.9bpw --build-only
+./run-recipe.sh deepseek-v4.1-flash-exl3-2.9bpw --download-only
+# Stop the previous model and its supervisor before launching:
+./run-recipe.sh deepseek-v4.1-flash-exl3-2.9bpw --daemon
+```
+
+First-boot defaults: TP2, text-only, 131,072-token context, two sequences,
+1 GiB explicit KV pool, 1,536-token prefill chunks, and checkpoint-native
+DSpark with three draft tokens. KV dtype is deliberately left to the runtime;
+do not copy GLM's FP8 MLA setting. The runtime's advertised 600k context is
+not a validation claim for this recipe.
+
+Engram row cache and resident scales are explicitly disabled, and EXL3
+auxiliary CUDA streams are serialized: omitting these settings can exhaust
+unified memory or deadlock the shared kernel lock buffer. Model weights alone
+occupy roughly 100 GiB per rank; both nodes need about 112 GiB available before
+loading. Downloads can remain staged while another model serves, but do not
+load both engines concurrently. The external runtime is AGPL-3.0; review its
+and both checkpoints' licenses before use.
+
+The API serves `DeepSeek-v4.1-Flash-EXL3` on port 8000 by default. Increase
+context/concurrency only after measuring long-prefill memory on the target
+cluster. See [the runtime mod](../mods/deepseek-v41-exl3/README.md).
+
 ## GLM-5.3-Flash NVFP4 + DFlash2 on Two DGX Sparks
 
 `glm-5.3-flash-nvfp4-dflash2.yaml` runs the current GLM-5.3-Flash
@@ -227,7 +270,7 @@ operation was not the validated DFlash2 lane.
 
 ```yaml
 # Required fields
-recipe_version: "1"
+recipe_version: "2"                # Use "1" only without schema-v2 artifact fields
 name: Human-readable name
 container: docker-image-name
 command: |
@@ -245,6 +288,10 @@ additional_models:
 model_revisions:
   org/model-name: 0123456789abcdef0123456789abcdef01234567
   org/draft-model: 89abcdef0123456789abcdef0123456789abcdef
+model_files:                       # Optional, schema v2: omitted models download in full
+  org/draft-model:
+    - config.json
+    - weights/model.safetensors
 cluster_only: false                # Set to true if model requires cluster mode
 build_args:                        # Extra args for build-and-copy.sh
   - --exp-mxfp4                    # e.g., for MXFP4 Dockerfile
@@ -259,6 +306,29 @@ defaults:
 env:
   SOME_VAR: "value"
 ```
+
+### Immutable and Selective Model Assets (Schema v2)
+
+Set `recipe_version: "2"` when using `additional_models`, `model_revisions`,
+or `model_files`; these fields are rejected by schema v1. `model_revisions`
+must map every declared primary and additional model, and no other models, to
+an immutable 40-character lowercase Hugging Face commit SHA.
+
+`model_files` is an optional mapping from a declared model ID to a non-empty
+list of exact relative filenames within that model's pinned snapshot. Models
+omitted from this mapping download in full. Absolute paths, empty paths or
+components, `.`/`..` traversal, backslashes, and glob patterns are rejected.
+Nested filenames such as `weights/model.safetensors` are supported.
+
+Setup and download-only operations use the existing Hugging Face cache and
+worker distribution path. Each selected filename becomes a repeated
+`hf-download.sh --include` argument, then one `hf download --include` file list
+alongside `--revision`. No separate launcher or cache mount is required.
+A selected snapshot is considered cached only when every selected filename
+resolves to a regular file; missing files, directories, and broken symlinks
+trigger a download. Dry-run output includes the selected filenames, including
+when an already-cached snapshot would only be synced to workers.
+
 
 ### Build Arguments
 

@@ -1,0 +1,105 @@
+recipe_version: "2"
+name: DeepSeek-V4.1-Flash-EXL3-2.9bpw
+description: Text-only DeepSeek V4.1 Flash EXL3 with file-backed Engram and DSpark on two GB10 nodes
+model: Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw
+additional_models:
+  - deepseek-ai/DeepSeek-V4.1-Flash
+model_revisions:
+  Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw: 64ba41b6c916a587db06eae2e19b7845f7be6e6b
+  deepseek-ai/DeepSeek-V4.1-Flash: 2cba9e42aa026125f3ed06c6d98c1db82f7ca027
+model_files:
+  deepseek-ai/DeepSeek-V4.1-Flash:
+    - model-00047-of-00048.safetensors
+    - model-00048-of-00048.safetensors
+    - model.safetensors.index.json
+    - config.json
+container: vllm-node-deepseek41-exl3
+cluster_only: true
+build_args:
+  - --prebuilt-runner-image
+  - ghcr.io/miaai-lab/deepseek-v4.1-flash-exl3-2x-dgx-sparks@sha256:2f0cf3adc0f989c1d446be274df864eb799630175f604c3b22b71b7205971dce
+mods:
+  - mods/deepseek-v41-exl3
+  - mods/drop-caches
+defaults:
+  port: 8000
+  host: 0.0.0.0
+  tensor_parallel: 2
+  max_model_len: 131072
+  max_num_seqs: 2
+  max_num_batched_tokens: 1536
+  gpu_memory_utilization: 0.88
+  kv_cache_memory_bytes: 1073741824
+  num_speculative_tokens: 3
+env:
+  VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+  VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "1800"
+  PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+  TORCH_CUDA_ARCH_LIST: "12.1a"
+  FLASHINFER_CUDA_ARCH_LIST: "12.1a"
+  FLASHINFER_DISABLE_VERSION_CHECK: "1"
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  DSV41_CACHE_GIB: "0"
+  DSV41_RESIDENT_SCALES: "0"
+  DSV41_IO_THREADS: "96"
+  DSV41_EXL3_K_MAP: /opt/dsv41/exl3_k_map.json
+  DSV41_EXL3_SERIAL_STREAMS: "1"
+  VLLM_DISABLE_SHARED_EXPERTS_STREAM: "1"
+  DSV41_DROP_PAGE_CACHE: "1"
+  DSV41_MEMORY_LOG: "1"
+  DSV41_INDEXER_PREFILL_FACTOR: "1"
+  VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "256"
+  DSV41_PREFILL_EMPTY_CACHE_TOKENS: "8192"
+  DSV41_PREFILL_EMPTY_CACHE_MEMAVAIL_GIB: "2.5"
+  DSV41_PREFILL_END_EMPTY_CACHE: "0"
+  EXL3_FUSED_MOE: "1"
+  EXL3_FAT_GROUPED: "1"
+  EXL3_FAT_KERNEL: "0"
+  EXL3_TEMP_ROWS_FUSED: "16"
+  MAX_NUM_BATCHED_TOKENS: "1536"
+  NNODES: "2"
+  GLM53_SUPPRESS_STOPS_IN_REASONING: "1"
+  GLM53_MIXED_PREFILL_CHUNK: "0"
+  GLM53_DENSE_FP8: "off"
+  NCCL_IB_DISABLE: "0"
+  NCCL_IB_ROCE_VERSION_NUM: "2"
+  NCCL_NET: IB
+  NCCL_NET_PLUGIN: none
+  NCCL_NVLS_ENABLE: "0"
+  NCCL_CUMEM_ENABLE: "0"
+  NCCL_IB_MERGE_NICS: "0"
+  NCCL_CROSS_NIC: "0"
+  NCCL_IGNORE_CPU_AFFINITY: "1"
+  NCCL_BUFFSIZE: "1048576"
+  NCCL_LL128_BUFFSIZE: "262144"
+  NCCL_PROTO: "^LL128"
+  NCCL_MAX_NCHANNELS: "8"
+command: |
+  ulimit -l unlimited
+  ulimit -s 65536
+  vllm serve /root/.cache/huggingface/hub/models--Mia-AiLab--DeepSeek-V4.1-Flash-EXL3-2.9bpw/snapshots/64ba41b6c916a587db06eae2e19b7845f7be6e6b \
+    --served-model-name DeepSeek-v4.1-Flash-EXL3 \
+    --host {host} \
+    --port {port} \
+    --tensor-parallel-size {tensor_parallel} \
+    --quantization exl3 \
+    --language-model-only \
+    --tokenizer-mode deepseek_v41 \
+    --tool-call-parser deepseek_v41 \
+    --reasoning-parser deepseek_v41 \
+    --enable-auto-tool-choice \
+    --chat-template /opt/dsv41/chat_template.jinja \
+    --enable-prefix-caching \
+    --enable-prompt-tokens-details \
+    --prefix-cache-retention-interval 4096 \
+    --no-enable-flashinfer-autotune \
+    --enforce-eager \
+    --hf-overrides '{{"engram_table_dir":"/root/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/2cba9e42aa026125f3ed06c6d98c1db82f7ca027"}}' \
+    --max-model-len {max_model_len} \
+    --max-num-seqs {max_num_seqs} \
+    --max-num-batched-tokens {max_num_batched_tokens} \
+    --gpu-memory-utilization {gpu_memory_utilization} \
+    --kv-cache-memory-bytes {kv_cache_memory_bytes} \
+    --block-size 64 \
+    --speculative-config '{{"method":"dspark","num_speculative_tokens":{num_speculative_tokens}}}'

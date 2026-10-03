@@ -63,6 +63,9 @@ RECIPE YAML SCHEMA:
     command: str           # Required: vLLM serve command with {placeholders}
     description: str       # Optional: Brief description
     model: str             # Optional: HuggingFace model ID for --setup
+    additional_models: list[str]       # Optional, v2: Additional HuggingFace models
+    model_revisions: dict[str, str]     # Required, v2: Immutable commit for each model
+    model_files: dict[str, list[str]]   # Optional, v2: Exact files; omit for full models
     mods: list[str]        # Optional: Mod directories to apply
     defaults: dict         # Optional: Default values for command placeholders
     env: dict              # Optional: Environment variables
@@ -71,7 +74,8 @@ RECIPE YAML SCHEMA:
     solo_only: bool        # Optional: Require solo mode (default: false)
 
 RECIPE VERSION HISTORY:
-    Version 1 (default): Initial schema with all fields above supported.
+    Version 1 (default): Legacy single-model schema without artifact revision/selection fields.
+    Version 2: Multiple immutable model artifacts, optionally selecting exact files.
 
 RELATED FILES:
     - run-recipe.sh: Bash wrapper that ensures Python deps are installed
@@ -183,10 +187,17 @@ def get_model_revision(recipe: dict[str, Any], model: str) -> str | None:
     return recipe.get("model_revisions", {}).get(model)
 
 
+def get_model_files(recipe: dict[str, Any], model: str) -> list[str] | None:
+    """Return exact selected filenames, or None for a full model download."""
+    return recipe.get("model_files", {}).get(model)
+
+
 def format_model_ref(recipe: dict[str, Any], model: str) -> str:
-    """Format an artifact with its pinned revision for operator output."""
+    """Format an artifact with its revision and file selection for operator output."""
     revision = get_model_revision(recipe, model)
-    return f"{model}@{revision}" if revision else model
+    model_ref = f"{model}@{revision}" if revision else model
+    files = get_model_files(recipe, model)
+    return f"{model_ref} (selected files: {', '.join(files)})" if files else model_ref
 
 
 def load_recipe(recipe_path: Path) -> dict[str, Any]:
@@ -205,7 +216,7 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
         name (str, required): Human-readable name for the recipe
         recipe_version (str, required): Schema version for compatibility checking.
             Used by run-recipe.py to determine which features are available.
-            Current version: '1'. Bump when adding new recipe fields.
+            Supported versions: '1' and '2'.
         container (str, required): Docker image tag to use (e.g., 'vllm-node-mxfp4')
         command (str, required): vLLM serve command template with {placeholders}
         description (str, optional): Brief description shown in --list
@@ -214,6 +225,8 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
             required by the command, downloaded and synced after the primary model
         model_revisions (dict[str, str], required, v2): Immutable 40-character
             HuggingFace commit for every declared primary and additional model
+        model_files (dict[str, list[str]], optional, v2): Exact relative filenames
+            to download for declared models; omitted models download in full
         mods (list[str], optional): List of mod directories to apply (e.g., 'mods/fix-glm')
         defaults (dict, optional): Default values for command placeholders
         env (dict, optional): Environment variables to export before running
@@ -274,10 +287,10 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
         sys.exit(1)
 
     if recipe_ver == "1" and (
-        "additional_models" in recipe or "model_revisions" in recipe
+        "additional_models" in recipe or "model_revisions" in recipe or "model_files" in recipe
     ):
         print(
-            "Error: additional_models and model_revisions require recipe schema version '2'."
+            "Error: additional_models, model_revisions, and model_files require recipe schema version '2'."
         )
         sys.exit(1)
 
@@ -329,11 +342,39 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
             )
             sys.exit(1)
 
+    model_files = recipe.get("model_files", {})
+    if not isinstance(model_files, dict):
+        print("Error: Recipe field 'model_files' must be a mapping.")
+        sys.exit(1)
+    unknown_files = [model for model in model_files if model not in declared_models]
+    if unknown_files:
+        print(f"Error: model_files contains unknown models: {unknown_files}")
+        sys.exit(1)
+    for selected_model, files in model_files.items():
+        if not isinstance(files, list) or not files:
+            print(f"Error: model_files for '{selected_model}' must be a non-empty list.")
+            sys.exit(1)
+        for filename in files:
+            if (
+                not isinstance(filename, str)
+                or not filename.strip()
+                or any(part in ("", ".", "..") for part in filename.split("/"))
+                or any(char in filename for char in "\\*?[]")
+                or any(ord(char) < 32 or ord(char) == 127 for char in filename)
+                or re.match(r"^[A-Za-z]:", filename)
+            ):
+                print(
+                    f"Error: model_files for '{selected_model}' requires exact relative filenames "
+                    f"without traversal or globs: {filename!r}"
+                )
+                sys.exit(1)
+
     # Set defaults for optional fields
     recipe.setdefault("description", "")
     recipe.setdefault("model", None)
     recipe.setdefault("additional_models", [])
     recipe.setdefault("model_revisions", {})
+    recipe.setdefault("model_files", {})
     recipe.setdefault("mods", [])
     recipe.setdefault("defaults", {})
     recipe.setdefault("env", {})
@@ -492,6 +533,7 @@ def download_model(
     model: str,
     revision: str | None = None,
     copy_to: list[str] | None = None,
+    files: list[str] | None = None,
 ) -> bool:
     """
     Download model from HuggingFace using hf-download.sh.
@@ -509,6 +551,7 @@ def download_model(
         model: HuggingFace model ID (e.g., 'Salyut1/GLM-4.7-NVFP4')
         revision: Optional exact HuggingFace revision to download
         copy_to: List of worker hostnames to copy model cache to
+        files: Optional exact relative filenames; None downloads the full model
 
     Returns:
         True if download (and copy) succeeded, False otherwise
@@ -520,10 +563,14 @@ def download_model(
     cmd = [str(DOWNLOAD_SCRIPT), model]
     if revision:
         cmd.extend(["--revision", revision])
+    for filename in files or []:
+        cmd.extend(["--include", filename])
     if copy_to:
         cmd.extend(["--copy-to", ",".join(copy_to), "--copy-parallel"])
 
     print(f"Downloading model '{model}'{f' at revision {revision}' if revision else ''}...")
+    if files:
+        print(f"Selected files: {', '.join(files)}")
     if copy_to:
         print(f"Will copy to: {', '.join(copy_to)}")
 
@@ -531,7 +578,9 @@ def download_model(
     return result.returncode == 0
 
 
-def check_model_exists(model: str, revision: str | None = None) -> bool:
+def check_model_exists(
+    model: str, revision: str | None = None, files: list[str] | None = None
+) -> bool:
     """
     Check if a model exists in the HuggingFace cache.
 
@@ -545,6 +594,7 @@ def check_model_exists(model: str, revision: str | None = None) -> bool:
     Args:
         model: HuggingFace model ID (e.g., 'org/model-name')
         revision: Optional exact snapshot commit required in the cache
+        files: Optional exact relative filenames that must resolve to regular files
 
     Returns:
         True if model appears to be fully downloaded, False otherwise
@@ -557,7 +607,10 @@ def check_model_exists(model: str, revision: str | None = None) -> bool:
     if cache_path.exists():
         snapshots = cache_path / "snapshots"
         if revision:
-            return (snapshots / revision).is_dir()
+            snapshot = snapshots / revision
+            if files:
+                return all((snapshot / filename).is_file() for filename in files)
+            return snapshot.is_dir()
         if snapshots.exists() and any(snapshots.iterdir()):
             return True
     return False
@@ -1365,8 +1418,9 @@ Examples:
     if models and (args.download_only or args.setup or args.force_download):
         for model in models:
             revision = get_model_revision(recipe, model)
+            files = get_model_files(recipe, model)
             model_ref = format_model_ref(recipe, model)
-            model_exists = check_model_exists(model, revision)
+            model_exists = check_model_exists(model, revision, files)
             needs_worker_sync = bool(copy_targets)
 
             if args.dry_run:
@@ -1387,7 +1441,7 @@ Examples:
                     print("=== Syncing Cached Model ===")
                 else:
                     print("=== Downloading Model ===")
-                if not download_model(model, revision, copy_targets):
+                if not download_model(model, revision, copy_targets, files):
                     print(f"Error: Failed to download or sync model: {model_ref}")
                     return 1
                 print()

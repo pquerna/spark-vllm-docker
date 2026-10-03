@@ -16,6 +16,7 @@ SORT_ORDER=size:desc
 LIST_OPTIONS=false
 MODEL_NAME=""
 REVISION=""
+INCLUDE_FILES=()
 CACHE_HELPER="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/hf-cache.py"
 
 # Help function
@@ -30,7 +31,9 @@ usage() {
     echo "  --cleanup                  : Remove unreferenced model revisions."
     echo "  --backup-dir <path>        : Existing backup directory on the head node."
     echo "  --force                    : Skip deletion/cleanup confirmation."
-    echo "  --revision <revision>      : Back up/delete one cached commit (hash, unique prefix, branch, or tag)."
+    echo "  --revision <revision>      : Download a Hub revision; back up/delete one cached commit."
+    echo "                               Downloads accept a commit, branch, or tag; cached selectors also accept unique prefixes."
+    echo "  --include <filename>       : Download only selected files (repeat for multiple files; downloads only)."
     echo "  --format console|csv|json|md : Listing output format (default: console)."
     echo "  --sort <order>             : hf cache ls sort order (default: size:desc)."
     echo "  -c, --copy-to [hosts]       : Include peers. Omit hosts to use COPY_HOSTS from .env or autodiscovery."
@@ -330,14 +333,6 @@ delete_models() {
 COPY_TO_FLAG=false
 while [[ "$#" -gt 0 ]]; do
     case $1 in
-        --revision)
-            if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
-                echo "Error: --revision requires a revision."
-                exit 1
-            fi
-            REVISION="$2"
-            shift
-            ;;
         -c|--copy-to|--copy-to-host|--copy-to-hosts)
             COPY_TO_FLAG=true
             shift
@@ -365,6 +360,7 @@ while [[ "$#" -gt 0 ]]; do
         --delete) DELETE_REQUESTED=true ;;
         --force) FORCE=true ;;
         --revision) require_value "$@"; REVISION="$2"; shift ;;
+        --include) require_value "$@"; INCLUDE_FILES+=("$2"); shift ;;
         --backup-dir) require_value "$@"; BACKUP_DIR="$2"; shift ;;
         --format) require_value "$@"; OUTPUT_FORMAT="$2"; LIST_OPTIONS=true; shift ;;
         --sort) require_value "$@"; SORT_ORDER="$2"; LIST_OPTIONS=true; shift ;;
@@ -407,8 +403,10 @@ esac
     || fail "--force requires --delete or --cleanup."
 [[ "$ACTION" != list-backup || "$COPY_TO_FLAG" == false ]] \
     || fail "Backups are listed on the head node; omit -c."
-[[ -z "$REVISION" || "$ACTION" == backup || "$ACTION" == delete ]] \
-    || fail "--revision requires --backup or --delete."
+[[ -z "$REVISION" || "$ACTION" == download || "$ACTION" == backup || "$ACTION" == delete ]] \
+    || fail "--revision requires a download, --backup, or --delete."
+[[ "${#INCLUDE_FILES[@]}" -eq 0 || "$ACTION" == download ]] \
+    || fail "--include requires a download."
 [[ "$PARALLEL_COPY" == false || ( "$COPY_TO_FLAG" == true && ( "$ACTION" == download || "$ACTION" == restore ) ) ]] \
     || fail "--copy-parallel requires -c and a download or restore."
 python3 "$CACHE_HELPER" validate --model "$MODEL_NAME" --revision "$REVISION" --format "$OUTPUT_FORMAT" --sort "$SORT_ORDER"
@@ -500,6 +498,10 @@ else
     DOWNLOAD_CMD=(uvx hf download "$MODEL_NAME")
     if [[ -n "$REVISION" ]]; then
         DOWNLOAD_CMD+=(--revision "$REVISION")
+    fi
+    if [[ "${#INCLUDE_FILES[@]}" -gt 0 ]]; then
+        DOWNLOAD_CMD+=(--include "${INCLUDE_FILES[@]}")
+        echo "Selected files: ${INCLUDE_FILES[*]}"
     fi
     echo "Downloading model '$MODEL_NAME'${REVISION:+ at revision '$REVISION'} using uvx..."
     if "${DOWNLOAD_CMD[@]}"; then

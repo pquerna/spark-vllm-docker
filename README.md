@@ -2499,6 +2499,20 @@ via `uvx` and `rsync` for model transfers.
 ./hf-download.sh QuantTrio/MiniMax-M2-AWQ
 ```
 
+**Download a pinned revision, optionally selecting files:**
+
+```bash
+./hf-download.sh org/model --revision COMMIT_HASH \
+  --include config.json --include weights/model.safetensors
+```
+
+For downloads, `--revision` is passed directly to `hf download` and accepts a
+Hub commit hash, branch, or tag. Use a full commit hash for reproducibility.
+Repeat `--include` to select multiple files; they are forwarded together as
+the Hugging Face CLI's include list. Omit it to download the full model.
+`--include` is only valid for downloads, not cache management or restore.
+Selected files use the same cache and `-c` worker distribution as full models.
+
 **Download and copy using autodiscovery (recommended):**
 
 ```bash
@@ -2692,7 +2706,8 @@ names. Without `-c`, saved `COPY_HOSTS` do not trigger remote operations.
 | `--backup-dir <path>` | Existing head-node backup directory. |
 | `--cleanup` | Remove unreferenced model revisions. |
 | `--force` | Skip deletion or cleanup confirmation. |
-| `--revision <revision>` | With `--backup` or `--delete`, select one cached commit by hash, unique prefix (7+ characters), or branch/tag. |
+| `--revision <revision>` | Download a Hub commit, branch, or tag. With `--backup` or `--delete`, select one cached commit by hash, unique prefix (7+ characters), or branch/tag. |
+| `--include <filename>` | Select files for downloads only; repeat for multiple filenames. Omit to download the full model. |
 | `--format <format>` | Listing format: `console`, `csv`, `json`, or `md`. |
 | `--sort <order>` | Listing sort passed to `hf cache ls` (default: `size:desc`). |
 | `-c, --copy-to [hosts]` | Include peer nodes (space- or comma-separated). Omit hosts to use `COPY_HOSTS` from `.env` or autodiscovery. |
