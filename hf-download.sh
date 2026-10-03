@@ -500,7 +500,7 @@ else
         DOWNLOAD_CMD+=(--revision "$REVISION")
     fi
     if [[ "${#INCLUDE_FILES[@]}" -gt 0 ]]; then
-        DOWNLOAD_CMD+=(--include "${INCLUDE_FILES[@]}")
+        DOWNLOAD_CMD+=("${INCLUDE_FILES[@]}")
         echo "Selected files: ${INCLUDE_FILES[*]}"
     fi
     echo "Downloading model '$MODEL_NAME'${REVISION:+ at revision '$REVISION'} using uvx..."

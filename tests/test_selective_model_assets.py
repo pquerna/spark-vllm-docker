@@ -39,7 +39,20 @@ if args[:3] == ["hf", "cache", "ls"]:
 assert args[:2] == ["hf", "download"], args
 model = args[2]
 revision = args[args.index("--revision") + 1] if "--revision" in args else "f" * 40
-files = args[args.index("--include") + 1:] if "--include" in args else ["config.json", "full-model.safetensors"]
+positional = []
+include = []
+index = 3
+while index < len(args):
+    if args[index] == "--revision":
+        index += 2
+    elif args[index] == "--include":
+        # HF CLI consumes one pattern per option; positional filenames take precedence.
+        include.append(args[index + 1])
+        index += 2
+    else:
+        positional.append(args[index])
+        index += 1
+files = positional or include or ["config.json", "full-model.safetensors"]
 repo = Path(os.environ["HF_HUB_CACHE"]) / ("models--" + model.replace("/", "--"))
 snapshot = repo / "snapshots" / revision
 snapshot.mkdir(parents=True, exist_ok=True)
@@ -137,7 +150,7 @@ class SelectiveModelAssetsTests(unittest.TestCase):
 
     def expected_selected_call(self):
         return ["hf", "download", ADDITIONAL, "--revision", ADDITIONAL_REVISION,
-                "--include", *SELECTED_FILES]
+                *SELECTED_FILES]
 
     def test_missing_selected_snapshot_downloads_only_required_files(self):
         self.run_recipe()
@@ -216,7 +229,7 @@ class SelectiveModelAssetsTests(unittest.TestCase):
         self.run_recipe(recipe=recipe)
         self.assertEqual(self.calls(), [
             ["hf", "download", PRIMARY, "--revision", PRIMARY_REVISION,
-             "--include", "config.json"],
+             "config.json"],
             ["hf", "download", ADDITIONAL, "--revision", ADDITIONAL_REVISION],
         ])
         self.assertTrue((self.snapshot(PRIMARY, PRIMARY_REVISION) / "config.json").is_file())
@@ -270,7 +283,7 @@ class SelectiveModelAssetsTests(unittest.TestCase):
         self.run_recipe(recipe=recipe)
         self.assertEqual(self.calls(), [["hf", "download", ADDITIONAL,
                                         "--revision", ADDITIONAL_REVISION,
-                                        "--include", *files]])
+                                        *files]])
         self.assertTrue(all((self.snapshot() / filename).is_file() for filename in files))
 
     def test_include_requires_value(self):
