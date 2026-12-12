@@ -1,6 +1,6 @@
 recipe_version: "1"
 name: DeepSeek V4.1 Flash 1017 DS41 stock ring
-description: Experimental 4 KiB TP4 ring, 256K, 8 sequences. Requires prepared DS41 site.
+description: Experimental 4 KiB TP4 ring, 1M, 8 sequences. Requires prepared DS41 site.
 model: deepseek-ai/DeepSeek-V4.1-Flash-1017
 container: spark-ds41f:1209
 cluster_only: true
