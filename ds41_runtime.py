@@ -55,7 +55,7 @@ def plan(action):
                   ["uvx", "--from", "huggingface_hub==2.7.0", "hf", "download", LOCK["model"],
                    "--revision", LOCK["revision"]], ["stage-model"], sync, start],
         "sync": [["stage-model"], sync],
-        "stop": [spark + ["cluster", "stop", "--apply"]],
+        "stop": [spark + ["cluster", "stop", "--parallel", "--remove", "--apply"]],
         "status": [spark + ["status"]],
         "doctor": [spark + ["doctor", "--live"]],
         "bench": [spark + ["bench", "--compare", "none"]],

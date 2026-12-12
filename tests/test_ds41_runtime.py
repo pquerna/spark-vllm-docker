@@ -29,7 +29,7 @@ class TestDS41(unittest.TestCase):
             self.assertNotEqual(self.cli("--dry-run", arg).returncode, 0)
 
     def test_stop_never_starts(self):
-        self.assertEqual(ds.plan("stop")[0][-3:], ["cluster", "stop", "--apply"])
+        self.assertEqual(ds.plan("stop")[0][-5:], ["cluster", "stop", "--parallel", "--remove", "--apply"])
 
     def test_bad_snapshot_and_shared_links(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ds, "HUB", Path(tmp)):
