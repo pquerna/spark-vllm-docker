@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/pquerna/spark-ds41f.git",
-  "commit": "411c313838386c7d84756179f780def3904c2c13",
+  "commit": "ade7d0fab0cb5f62f08f469eed45fc1abbb7baf6",
   "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
   "revision": "1bae0e1088993b9b82de08f59de5be5a34e42170",
   "release": "1209",
