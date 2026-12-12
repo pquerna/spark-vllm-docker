@@ -478,3 +478,7 @@ command: |
 ```
 
 This separation follows the Unix philosophy: `run-recipe.sh` provides convenience, while the underlying scripts remain focused on their specific tasks.
+
+## Experimental four-node DS41 runtime
+
+See [DS41 setup and lifecycle](../docs/DS41.md).

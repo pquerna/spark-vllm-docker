@@ -230,7 +230,12 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
         recipe = yaml.safe_load(f)
 
     # Validate required fields
-    required = ["name", "recipe_version", "container", "command"]
+    required = ["name", "recipe_version", "container"]
+    if "runtime" in recipe:
+        from ds41_runtime import validate_recipe
+        validate_recipe(recipe)
+    else:
+        required.append("command")
     for field in required:
         if field not in recipe:
             print(f"Error: Recipe missing required field: {field}")
@@ -1012,6 +1017,8 @@ Examples:
         "--show-env", action="store_true", help="Show current .env configuration"
     )
 
+    parser.add_argument("--runtime-action", choices=["status", "doctor", "stop", "bench", "sync"],
+                        help="DS41 lifecycle action on the prepared head")
     # Use parse_known_args to allow extra vLLM arguments after --
     args, extra_args = parser.parse_known_args()
 
@@ -1025,6 +1032,18 @@ Examples:
     # Filter out the -- separator if present
     if extra_args and extra_args[0] == "--":
         extra_args = extra_args[1:]
+
+    recipe = load_recipe(Path(args.recipe)) if args.recipe and not args.list else None
+    if recipe and "runtime" in recipe:
+        from ds41_runtime import execute
+        allowed = {"recipe", "runtime_action", "setup", "dry_run"}
+        conflicts = [key for key, value in vars(args).items()
+                     if key not in allowed and value != parser.get_default(key)]
+        if conflicts or extra_args or (args.setup and args.runtime_action):
+            parser.error("DS41 accepts only --dry-run and either --setup or --runtime-action")
+        return execute(args.runtime_action or ("setup" if args.setup else "start"), args.dry_run)
+    if args.runtime_action:
+        parser.error("--runtime-action requires a DS41 recipe")
 
     # Handle --discover (can be run with or without a recipe)
     if args.discover:
@@ -1062,10 +1081,6 @@ Examples:
     if not args.recipe:
         parser.print_help()
         return 1
-
-    # Load recipe
-    recipe_path = Path(args.recipe)
-    recipe = load_recipe(recipe_path)
 
     print(f"Recipe: {recipe['name']}")
     if recipe.get("description"):
