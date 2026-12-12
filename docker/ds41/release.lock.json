@@ -1,12 +1,12 @@
 {
   "repository": "https://github.com/pquerna/spark-ds41f.git",
-  "commit": "b4b1cd4cd52ad9321436fd49924d9ba49322b494",
+  "commit": "769c8378639a9f85a87a6b61c0807bf6cc4de2fe",
   "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
   "revision": "1bae0e1088993b9b82de08f59de5be5a34e42170",
   "release": "1209",
   "shape": "tp4-ring-4k",
   "sha256": {
-    "config/cluster.json": "9e3bfbbf284300b7613ebed66c314d7937096001d8a93b1383587f4baca77367",
+    "config/cluster.json": "19572fefbbcd421da67723227d6f43e8bc39fc69ca37652ca287b55b18b8d786",
     "upstreams.lock.json": "534eba9455cd75c10098dcb5cd849f8a62633cbb20eec8a1e43c483f6ab7f01c",
     "releases/spark-ds41f-1209/cluster.json": "e5c0ef7a050f8ded77dac1086261414aae8983ce78b26fa6561a2e8810fd7764",
     "releases/spark-ds41f-1209/upstreams.lock.json": "534eba9455cd75c10098dcb5cd849f8a62633cbb20eec8a1e43c483f6ab7f01c"
